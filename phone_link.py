@@ -541,6 +541,71 @@ def send_message(phone_number: str, body: str):
             minimize_window(win)
 
 
+# 홈 화면 좌측의 폰 연결 상태 — 실제 --dump(2026-12)로 확인한 컨트롤.
+# 연결 버튼 안의 글자가 "연결됨"이고, 그 옆 새로 고침 버튼 이름에 "마지막 업데이트
+# 날짜 N분 전"이 들어있다. 폰 블루투스가 끊기거나 동기화가 멎으면 문자 알림이
+# 안 오는데, 알림 패널은 "새 알림 없음"과 똑같이 보여서 이 상태를 따로 읽지
+# 않으면 수신 중단을 알 방법이 없다. 끊겼을 때의 실제 문구는 아직 확인하지
+# 못해서, "연결됨"이 아니면 전부 끊김으로 본다.
+_LINK_STATUS_TEXT_CRITERIA = dict(auto_id="ConnectivityStatusTextBlock", control_type="Text")
+_REFRESH_BUTTON_CRITERIA = dict(auto_id="RefreshButton", control_type="Button")
+_LINK_CONNECTED_TEXT = "연결됨"
+_REFRESH_AGE_RE = re.compile(r"마지막 업데이트 날짜\s*(\d+)\s*(초|분|시간|일)\s*전")
+
+# 가장 최근에 읽은 폰 연결 상태. watch_daemon의 heartbeat가 가져다 서버에 보낸다.
+# connected: True/False, 못 읽었으면 None. text: 연결 버튼에 적힌 문구.
+# bluetooth: "Bluetooth ..." 그룹 이름. refresh_minutes: 마지막 동기화 후 경과 분.
+_link_status = {"connected": None, "text": "", "bluetooth": "", "refresh_minutes": None}
+
+
+def get_link_status() -> dict:
+    return dict(_link_status)
+
+
+def _read_link_status(win) -> dict:
+    status = {"connected": None, "text": "", "bluetooth": "", "refresh_minutes": None}
+    try:
+        ctrl = win.child_window(**_LINK_STATUS_TEXT_CRITERIA)
+        if ctrl.exists(timeout=1):
+            text = _clean_bidi(ctrl.window_text() or "").strip()
+            status["text"] = text
+            status["connected"] = (text == _LINK_CONNECTED_TEXT)
+    except Exception:
+        pass
+    try:
+        bt = win.child_window(title_re="^Bluetooth.*", control_type="Group")
+        if bt.exists(timeout=1):
+            status["bluetooth"] = _clean_bidi(bt.window_text() or "")
+    except Exception:
+        pass
+    try:
+        btn = win.child_window(**_REFRESH_BUTTON_CRITERIA)
+        if btn.exists(timeout=1):
+            m = _REFRESH_AGE_RE.search(btn.window_text() or "")
+            if m:
+                n, unit = int(m.group(1)), m.group(2)
+                status["refresh_minutes"] = {"초": 0, "분": n, "시간": n * 60, "일": n * 1440}[unit]
+    except Exception:
+        pass
+    return status
+
+
+def _update_link_status(win):
+    """매 폴링 주기마다 폰 연결 상태를 읽어 _link_status에 저장한다. 부가 정보라서
+    여기서 실패해도 감시 자체는 멈추지 않는다. 상태 문구가 바뀔 때만 로그를
+    남긴다 — 끊겼을 때 실제 문구를 나중에 확인할 수 있게 하기 위함."""
+    try:
+        new = _read_link_status(win)
+    except Exception as e:
+        print(f"[폰 연결 상태] 읽기 실패: {e!r}")
+        return
+    old = _link_status.copy()
+    _link_status.update(new)
+    if (old["text"], old["bluetooth"]) != (new["text"], new["bluetooth"]):
+        print(f"[폰 연결 상태] 연결 버튼='{new['text']}', {new['bluetooth'] or 'Bluetooth 표시 없음'}, "
+              f"마지막 동기화 {new['refresh_minutes']}분 전")
+
+
 def _call_on_poll(on_poll, polled_ok: bool):
     """감시 루프가 매 주기 끝에 부르는 훅. 감시 자체가 이것 때문에 멈추면
     안 되므로 예외는 로그만 남기고 삼킨다."""
@@ -610,6 +675,7 @@ def watch_new_messages(callback, poll_interval: int = 5, max_conversations: int 
                 # 아니므로 그대로 "성공"으로 취급해 기존 동작을 유지한다.
                 if callback(phone, contact_name, preview, msg_time) is not False:
                     history.append(preview)
+            _update_link_status(win)
             polled_ok = True
         except Exception as e:
             print(f"[감시] 목록을 읽는 중 오류가 발생해 이번 주기는 건너뜁니다: {e!r}")
@@ -799,6 +865,7 @@ def watch_notifications(callback, poll_interval: int = 5, max_items: int = 30,
                     # 감시 자체의 핵심이 아니므로, 여기서 실패해도 이번
                     # 폴링을 실패로 치지 않고 다음 폴링에서 다시 시도한다.
                     print(f"[알림 감시] 알림 지우기에 실패했습니다(다음 폴링에서 다시 시도): {e!r}")
+            _update_link_status(win)
             polled_ok = True
         except Exception as e:
             print(f"[알림 감시] 목록을 읽는 중 오류가 발생해 이번 주기는 건너뜁니다: {e!r}")

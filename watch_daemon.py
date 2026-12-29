@@ -54,7 +54,7 @@ def make_heartbeat(server: str):
         try:
             requests.post(
                 f"{server}/api/heartbeat",
-                json={"polled_ok": bool(polled_ok)},
+                json={"polled_ok": bool(polled_ok), "link": phone_link.get_link_status()},
                 timeout=5,
             )
         except Exception as e:
