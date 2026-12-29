@@ -590,6 +590,40 @@ def _read_link_status(win) -> dict:
     return status
 
 
+# 연결이 끊겼거나 동기화가 멎은 걸로 보일 때 새로 고침 버튼을 자동으로 눌러
+# 본다. 너무 자주 누르면 창이 복원되는 부작용이 잦아지고 앱에도 부담이라서
+# 이 간격(초)만큼 쉰다. 동기화 정체 기준(분)은 app.py의
+# PHONE_SYNC_STALE_MINUTES와 맞춰둔 값이다.
+AUTO_REFRESH_COOLDOWN_SECONDS = 300
+AUTO_REFRESH_STALE_MINUTES = 10
+_last_auto_refresh = 0.0
+
+
+def _maybe_auto_refresh(win, status: dict):
+    """연결이 "연결됨"이 아니거나 마지막 동기화가 오래됐으면 새로 고침을
+    누른다. 폰 쪽 문제(블루투스/절전)면 이걸로 안 풀리지만, 단순 동기화
+    정체는 풀리는 경우가 많다. 실패해도 감시는 계속한다."""
+    global _last_auto_refresh
+    age = status.get("refresh_minutes")
+    problem = status.get("connected") is False or (age is not None and age >= AUTO_REFRESH_STALE_MINUTES)
+    if not problem or time.time() - _last_auto_refresh < AUTO_REFRESH_COOLDOWN_SECONDS:
+        return
+    _last_auto_refresh = time.time()
+    try:
+        btn = win.child_window(**_REFRESH_BUTTON_CRITERIA)
+        if not btn.exists(timeout=1):
+            print("[폰 연결 상태] 새로 고침 버튼을 찾지 못해 자동 새로 고침을 건너뜁니다.")
+            return
+        was_minimized = _is_minimized(win)
+        btn.invoke()
+        print(f"[폰 연결 상태] 연결 '{status.get('text')}', 동기화 {age}분 전 — 새로 고침을 눌렀습니다.")
+        # 일부 UWP 앱은 최소화된 채 invoke하면 창이 복원되므로 되돌린다.
+        if was_minimized and not _is_minimized(win):
+            minimize_window(win)
+    except Exception as e:
+        print(f"[폰 연결 상태] 자동 새로 고침 실패(다음 기회에 재시도): {e!r}")
+
+
 def _update_link_status(win):
     """매 폴링 주기마다 폰 연결 상태를 읽어 _link_status에 저장한다. 부가 정보라서
     여기서 실패해도 감시 자체는 멈추지 않는다. 상태 문구가 바뀔 때만 로그를
@@ -601,6 +635,7 @@ def _update_link_status(win):
         return
     old = _link_status.copy()
     _link_status.update(new)
+    _maybe_auto_refresh(win, new)
     if (old["text"], old["bluetooth"]) != (new["text"], new["bluetooth"]):
         print(f"[폰 연결 상태] 연결 버튼='{new['text']}', {new['bluetooth'] or 'Bluetooth 표시 없음'}, "
               f"마지막 동기화 {new['refresh_minutes']}분 전")
