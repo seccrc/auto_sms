@@ -1041,6 +1041,9 @@ function renderWatcherChip() {
         // 닫혔거나 창을 못 찾는 경우가 대부분이다.
         text.textContent = '수신 감시 오류 (휴대폰 연결 앱 확인)';
         chip.classList.add('is-warn');
+    } else if (lastStatus.phone && lastStatus.phone.problem) {
+        text.textContent = '휴대폰 연결 끊김 의심 (문자 수신 확인)';
+        chip.classList.add('is-warn');
     } else {
         text.textContent = `수신 감시 정상 (${describeAgo(w.seconds_ago)})`;
         chip.classList.add('is-ok');
@@ -1068,6 +1071,13 @@ function renderBanners() {
         } else if (!w.polling_ok) {
             out.push(`<div class="banner banner-warn">${ICON_ALERT}
                 <span class="banner-text">수신 감시가 휴대폰과 연결 앱 화면을 읽지 못하고 있습니다. 앱이 켜져 있는지, 휴대폰이 연결돼 있는지 확인하세요.</span></div>`);
+        } else if (lastStatus.phone && lastStatus.phone.problem) {
+            const p = lastStatus.phone;
+            const why = p.connected === false
+                ? `휴대폰과 연결 앱의 연결 상태가 "${esc(p.text || '알 수 없음')}"입니다`
+                : `휴대폰과 마지막 동기화가 ${p.refresh_minutes}분 전입니다`;
+            out.push(`<div class="banner banner-warn">${ICON_ALERT}
+                <span class="banner-text">폰과의 연결이 끊긴 것 같습니다 — ${why}. 폰의 블루투스/절전 설정과 휴대폰과 연결 앱을 확인하세요. 그동안 들어온 문자는 수신되지 않았을 수 있습니다.</span></div>`);
         }
         if (lastStatus.business_hours_now && lastStatus.auto_reply_enabled) {
             out.push(`<div class="banner banner-warn">${ICON_ALERT}

@@ -708,6 +708,9 @@ def api_delete_template(tid):
 # heartbeat를 안 보내면 감시가 멈춘 걸로 본다. 폴링 한두 번 놓치는 정도는
 # 화면을 읽다 느려진 것일 수 있어서 넉넉하게 잡는다.
 WATCHER_STALE_SECONDS = 60
+# 휴대폰과 연결 앱의 "마지막 업데이트"가 이 분 수 이상 지났으면 폰과의 동기화가
+# 멈춘 것으로 본다.
+PHONE_SYNC_STALE_MINUTES = 10
 
 
 def _maybe_auto_disable_reply():
@@ -739,6 +742,12 @@ def api_heartbeat():
     data = request.get_json(force=True, silent=True) or {}
     set_setting("watcher_last_seen", now_local())
     set_setting("watcher_last_ok", "1" if data.get("polled_ok") else "0")
+    link = data.get("link") or {}
+    connected = link.get("connected")
+    set_setting("phone_connected", "" if connected is None else ("1" if connected else "0"))
+    set_setting("phone_link_text", str(link.get("text") or "")[:100])
+    refresh = link.get("refresh_minutes")
+    set_setting("phone_refresh_minutes", str(refresh) if isinstance(refresh, int) else "")
     _maybe_auto_disable_reply()
     return jsonify({"ok": True})
 
@@ -760,7 +769,21 @@ def api_status():
     # 알 수 없는 상태다 — "정상"으로 단정하지 않고 alive=False로 둬서
     # 화면이 확인을 요구하게 한다.
     alive = seconds_ago is not None and seconds_ago <= WATCHER_STALE_SECONDS
+    # 폰 연결 상태: 연결 버튼이 "연결됨"이 아니거나, 마지막 동기화가 오래됐으면
+    # 문자가 안 들어오고 있을 수 있다. 값을 못 읽은 경우(None)는 문제로 단정하지 않는다.
+    connected_raw = get_setting("phone_connected", "")
+    refresh_raw = get_setting("phone_refresh_minutes", "")
+    refresh_minutes = int(refresh_raw) if refresh_raw.isdigit() else None
+    phone_disconnected = connected_raw == "0"
+    phone_sync_stale = refresh_minutes is not None and refresh_minutes >= PHONE_SYNC_STALE_MINUTES
     return jsonify({
+        "phone": {
+            "connected": None if connected_raw == "" else connected_raw == "1",
+            "text": get_setting("phone_link_text", ""),
+            "refresh_minutes": refresh_minutes,
+            "problem": phone_disconnected or phone_sync_stale,
+            "sync_stale": phone_sync_stale,
+        },
         "watcher": {
             "alive": alive,
             "polling_ok": get_setting("watcher_last_ok", "0") == "1",
